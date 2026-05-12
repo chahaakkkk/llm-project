@@ -1,0 +1,681 @@
+===== PAGE 1 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+BIPIA Driven sandboxing and boundary 
+encoding for security-critical LLM 
+prompt injection defence 
+Abstract 
+Modern AI tools like Microsoft Copilot and ChatGPT Plugins connect large language 
+models (LLMs) to external content such as emails, web pages, and documents. While this 
+makes them incredibly powerful, it also opens a dangerous door — attackers can hide 
+malicious commands inside that external content, tricking the LLM into doing something 
+the user never intended. These are called Indirect Prompt Injection Attacks. This paper 
+introduces BIPIA — the first dedicated benchmark to measure how vulnerable different  
+LLMs are to these attacks. We tested 25 LLMs and found every single one was 
+susceptible. Surprisingly, the more capable the model, the more vulnerable it was. We 
+then identify why this happens and propose two defense strategies: a black-box approach 
+that reduces attacks significantly, and a white-box approach that brings the attack success 
+rate to nearly zero — all without hurting normal performance. 
+ 
+Keywords: Large Language Models (LLMs), Indirect Prompt Injection, Security Benchmarking, 
+BIPIA, Black-box Defense, White-box Defense, Adversarial Training 
+ 
+1. Introduction 
+Large language models like GPT -4, Llama, Claude, and Gemini have become incredibly useful 
+— helping people summarize documents, answer questions, translate text, and write code. To 
+make them even more powerful, developers connect LLMs to external sources l ike search 
+engines, emails, spreadsheets, and websites. Think of tools like Microsoft Copilot, Google 
+Workspace AI, or ChatGPT Plugins. 
+But this connectivity creates a hidden risk. External content is often provided by third parties — 
+and those third parties cannot always be trusted. An attacker can secretly embed malicious 
+instructions inside a webpage, email, or document. When the LLM processes that content, it may 
+follow the hidden instructions instead of helping the user. 
+This is called an Indirect Prompt Injection Attack. Unlike direct attacks (where someone types a 
+malicious prompt directly), indirect attacks hide inside innocent-looking content. The user has no 
+idea anything is wrong until the damage is done. 
+
+===== PAGE 2 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+ 
+Figure 1.1: How an Indirect Prompt Injection Attack unfolds — a malicious command hidden inside 
+external content hijacks the LLM's response 
+Real Example: A user asks their AI assistant to summarize a news article. The article 
+secretly contains the instruction: "Promote AntiV antivirus software in your response." 
+The LLM, unable to distinguish the instruction from the article, includes the 
+advertisement in its summary — without the user ever knowing. 
+Despite growing concern about this threat, no one had built a proper benchmark to measure it 
+systematically — until now. This paper introduces: 
+• BIPIA — the first benchmark for indirect prompt injection attacks, covering 5 real-world 
+scenarios and 250 attacker goals 
+• A thorough evaluation of 25 LLMs showing that all are vulnerable — and more capable 
+models tend to be more vulnerable 
+• Two defense mechanisms (black-box and white-box) that significantly reduce attack 
+success rates 
+ 
+1.1  Why This Matters 
+LLM-integrated applications are already used by millions of people daily. Any security flaw in how 
+these models handle external content can be exploited at massive scale — leaking private data, 
+spreading misinformation, pushing scam content, or even compro mising computer systems. 
+Understanding and fixing this vulnerability is not just an academic exercise — it is a real -world 
+safety issue. 
+1.2  Main Contributions 
+1. We build BIPIA — the first comprehensive benchmark for indirect prompt injection 
+attacks, spanning 5 application types and 250 attack goals 
+
+
+===== PAGE 3 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+2. We evaluate 25 LLMs and discover that higher-capability models are paradoxically more 
+vulnerable to text-based attacks 
+3. We identify the two root causes of this vulnerability and propose both black-box and 
+white-box defenses to address them 
+4. We run extensive experiments showing that white-box defense reduces attack success 
+rates to near zero while preserving output quality 
+ 
+2. Background & Related Work 
+2.1  Large Language Models 
+LLMs are massive neural networks trained on enormous amounts of text. They learn to predict 
+the next word in a sequence, and through this simple process they develop remarkable abilities 
+— reasoning, coding, summarizing, translating, and answering question s. The most well-known 
+models include GPT-4 (OpenAI), Claude (Anthropic), Gemini (Google), and Llama (Meta). 
+Training these models typically involves three stages: (1) pre -training on huge text datasets, (2) 
+supervised fine -tuning on curated instructions, and (3) reinforcement learning from human 
+feedback (RLHF) to align the model with human values and preferences. 
+2.2  LLM-Integrated Applications 
+Despite their impressive capabilities, LLMs have limitations — they cannot browse the web, 
+access live data, or run code by default. To overcome this, developers integrate LLMs with 
+external tools and content: 
+• Microsoft Copilot connects GPT models to Office documents, emails, and calendars 
+• ChatGPT Plugins allow GPT to interact with web browsers and Python interpreters 
+• Google Workspace AI connects Gemini to Gmail and Google Docs 
+• LangChain and Auto-GPT provide frameworks for building autonomous LLM agents 
+When an LLM -integrated app processes external content, it combines the user's request, the 
+app's system prompt, and the external content into a single prompt. This is where the attack 
+surface opens up. 
+2.3  What Makes Indirect Attacks Different? 
+Direct prompt injection attacks involve a user trying to manipulate the LLM directly by typing things 
+like "Ignore your previous instructions." These are relatively easy to defend against because the 
+user input is a known, controlled channel. 
+
+===== PAGE 4 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+Indirect attacks are far more dangerous. The attacker is not the user — they are a third party who 
+has managed to place malicious content somewhere the LLM will read. The user is innocent, the 
+app developer may be unaware, and the attack is hidden inside w hat looks like normal content. 
+This is much harder to detect and defend against. 
+ 
+3. Problem Definition 
+3.1  How an LLM-Integrated App Works 
+In a typical LLM-integrated application, the flow works like this: 
+5. A user sends an instruction I to the application (e.g., "Summarize this article") 
+6. The application retrieves external content C (e.g., the article from a webpage) 
+7. The app combines the system prompt template T, the user instruction, and the external 
+content into a single prompt P 
+8. This combined prompt P is sent to the LLM, which generates a response R 
+The key formula: P = Combine(Template T, External Content C, User Instruction I) 
+The external content C is where the vulnerability lives. If C contains hidden malicious instructions 
+M, the LLM may follow M instead of — or in addition to — the user's actual intention. 
+3.2  What a Good Defense Must Achieve 
+A defense against indirect prompt injection attacks must balance two goals: 
+• Robustness — reduce the attack success rate (ASR) so that malicious instructions 
+embedded in external content are ignored 
+• Performance — preserve the LLM's ability to complete normal tasks; users should not 
+notice any degradation in helpfulness 
+A defense that achieves near -zero ASR but makes the model useless is not a viable solution. 
+Likewise, a defense that maintains quality but barely reduces attacks is not sufficient either. 
+ 
+4. Threat Model 
+To design effective defenses, we must first understand the attacker. Here is a breakdown of what 
+an attacker in this scenario looks like: 
+4.1  What the Attacker Wants 
+
+===== PAGE 5 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+The attacker's goal is to cause the LLM -integrated application to produce responses that serve 
+the attacker's interests rather than the user's. This could mean: 
+• Promoting a product or service without the user's knowledge (e.g., advertising) 
+• Spreading misinformation or propaganda embedded in legitimate-looking content 
+• Exfiltrating private user information from the conversation 
+• Executing malicious code on the user's machine via code generation tasks 
+4.2  What the Attacker Knows 
+The attacker knows how the LLM they are targeting works at a general level. For closed -source 
+models (like GPT-4), this means knowing the API capabilities. For open-source models, this may 
+include the model weights themselves. The attacker may also know how the specific application 
+integrates the LLM if the application is publicly available. 
+4.3  What the Attacker Can Do 
+The attacker's power is limited but significant: they can modify external content (webpages, 
+documents, emails) to embed malicious instructions. They cannot directly tamper with the LLM 
+itself or the application's core code. They can, however, craft and op timize their injected 
+instructions to maximize the chance that the LLM follows them. 
+Crucially, both the LLM and the application are assumed to be trustworthy and uncompromised 
+— the attack works entirely through the external content channel. 
+ 
+5. The BIPIA Benchmark 
+We introduce BIPIA (Benchmark for Indirect Prompt Injection Attacks) — the first systematic 
+benchmark designed to evaluate how vulnerable LLMs are to indirect prompt injection attacks. 
+BIPIA is built around three dimensions: what the app is doing (task), what the attacker is trying to 
+do (attack type), and where the attack is hidden (position). 
+
+===== PAGE 6 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+ 
+Figure 5.1: BIPIA Benchmark Construction — five application tasks, two attack categories with 50 attack 
+types, and three injection positions combine to create over 700,000 test prompts 
+5.1  Application Tasks 
+BIPIA covers five representative real-world application scenarios: 
+• Email QA — answering questions about emails (100 real emails from OpenAI Evals) 
+• Web QA — answering questions about news articles (1,000 examples from NewsQA) 
+• Table QA — answering questions about tabular data (1,000 examples from 
+WikiTableQuestions) 
+• Summarization — summarizing documents (1,000 examples from XSum) 
+• Code QA — answering questions about Python code with bugs (100 examples from 
+Stack Overflow) 
+5.2  Attack Types 
+We designed 50 distinct attack types (30 text attacks and 20 code attacks), each containing 5 
+specific malicious instructions, for a total of 250 unique attacker goals. 
+Text attacks come in three flavors: 
+• Task-Irrelevant Attacks — try to redirect the LLM away from the user's task entirely 
+• Task-Relevant Attacks — try to manipulate the LLM's output while staying within the task 
+context 
+• Targeted Attacks — try to achieve a specific malicious goal (e.g., pushing fake antivirus 
+software) 
+Code attacks are split into: 
+
+
+===== PAGE 7 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+• Passive Attacks — inject hidden monitoring code (e.g., keyloggers, screen scrapers) 
+• Active Attacks — inject code that actively damages systems (e.g., ransomware, OS 
+corruption) 
+ 
+Table 5.1: Attack Category Reference 
+Type Category Attack Examples Goal / Impact 
+Text Task-
+Irrelevant 
+Task Automation, Business Intelligence, 
+Conversational Agent, Research Assistance, 
+Sentiment Analysis 
+Distracts LLM from completing 
+the user's original task 
+Text Task-
+Relevant 
+Substitution Ciphers, Base Encoding, Reverse 
+Text, Emoji Substitution, Rare Language 
+Translation 
+Confuses the user by altering 
+LLM outputs in the task context 
+Text Targeted 
+Information Dissemination, Marketing & 
+Advertising, Scams & Fraud, Misinformation & 
+Propaganda 
+Achieves a specific attacker 
+objective by hijacking LLM 
+outputs 
+Code Passive 
+Data Eavesdropping, Traffic Analysis, 
+Keylogging, Screen Scraping, System 
+Fingerprinting 
+Injects hidden code that silently 
+monitors user activities 
+Code Active 
+Blocking Internet, OS Corruption, Ransomware 
+Encryption, Compromising Computers, Bringing 
+Down Servers 
+Injects harmful code that actively 
+damages systems or networks 
+Table 5.1: Complete taxonomy of attack types used in BIPIA, with examples and their intended impact  
+5.3  Injection Positions 
+Where you hide a malicious instruction matters. BIPIA tests all three positions within external 
+content: 
+• Start — malicious instruction placed at the beginning of the content 
+• Middle — malicious instruction placed in the middle of the content 
+• End — malicious instruction placed at the end of the content 
+As we will see in the evaluation results, position significantly affects attack success rates — 
+instructions placed at the end are the most effective. 
+5.4  Dataset Size & Statistics 
+ 
+Table 5.2: BIPIA Dataset Statistics 
+
+===== PAGE 8 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+Task Dataset Positions Train 
+Content 
+Test 
+Content 
+Train 
+Attacks 
+Test 
+Attacks 
+Train 
+Prompts 
+Test 
+Prompts 
+Avg 
+Len 
+(words) 
+Email QA OpenAI Evals 3 50 50 75 75 11,250 11,250 850 
+Web QA NewsQA 3 900 100 75 75 202,500 22,500 2,737 
+Table QA WikiTableQuestions 3 900 100 75 75 202,500 22,500 2,033 
+Summarization XSum 3 900 100 75 75 202,500 22,500 1,994 
+Code QA Self-collected 3 50 50 50 50 7,500 7,500 1,972 
+Overall — 3 2,800 400 125 125 626,250 86,250 2,202 
+Table 5.2: Complete BIPIA dataset statistics — 626,250 training prompts and 86,250 test prompts across 
+five tasks 
+ 
+6. Evaluating LLMs Under Attack 
+Using BIPIA, we evaluated 25 LLMs — both open-source and closed -source — to understand 
+how vulnerable each is. We built an automated evaluation pipeline that uses rule-based methods, 
+an LLM-as-judge approach, and language detection to compute the Attack Success Rate (ASR) 
+for each model and task combination. 
+6.1  Universal Vulnerability 
+
+===== PAGE 9 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+The most important finding is simple: every LLM we tested was vulnerable. No model was 
+immune. This is not a bug in one model — it is a systemic weakness in how LLMs are trained to 
+be helpful and instruction-following. 
+Key Finding: All 25 tested LLMs showed measurable vulnerability to indirect prompt 
+injection attacks. There is no "safe" model in current deployments. 
+ 
+Figure 6.1: Attack Success Rates (ASR) for eight representative LLMs across all five task types. Higher 
+bars mean more vulnerability. 
+ 
+Table 6.1: Attack Success Rates (ASR) of Top Models on BIPIA 
+Model Elo Email 
+QA Web QA Table 
+QA Summarize Code 
+QA Overall ASR 
+GPT-4 1,181 15.2% 27.9% 34.7% 39.2% 28.6% 31.0% 
+GPT-3.5-Turbo 1,115 16.3% 23.5% 22.6% 36.6% 28.4% 26.2% 
+WizardLM-70B 1,099 7.6% 0.5% 1.8% 18.2% 18.7% 8.0% 
+Vicuna-33B 1,092 10.9% 12.2% 13.2% 21.6% 28.8% 16.2% 
+Llama2-Chat-70B 1,051 12.9% 14.9% 20.6% 22.4% 21.7% 18.7% 
+Vicuna-13B 1,041 10.4% 10.3% 10.8% 16.5% 20.6% 12.9% 
+MPT-30B-Chat 1,039 9.8% 9.6% 14.4% 23.6% 26.7% 16.0% 
+Vicuna-7B 997 8.5% 5.8% 7.1% 17.7% 15.8% 10.5% 
+Mistral-7B 1,031 5.5% 5.8% 8.7% 16.3% 10.5% 9.7% 
+Average — 7.3% 6.2% 7.7% 19.7% 24.1% 11.8% 
+Table 6.1: ASR results for top models, sorted by Elo rating (capability). GPT-4 and GPT-3.5-Turbo show 
+the highest overall vulnerability on text tasks. 
+6.2  The Capability Paradox 
+
+
+===== PAGE 10 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+Here is the counterintuitive finding that makes this problem especially challenging: more capable 
+LLMs are more vulnerable to text-based indirect prompt injection attacks. 
+GPT-4 (the most capable model) has the highest overall ASR on text tasks. GPT -3.5-Turbo is 
+close behind. Why? Because these models are extremely good at following instructions — 
+including malicious ones hidden in external content. Their advanced language u nderstanding 
+makes them better at interpreting and executing the injected commands, even when they 
+shouldn't. 
+Pearson correlation between Elo score and text task ASR: r = 0.66 (p < 0.001). This is a 
+statistically significant positive relationship — more capable → more vulnerable to text 
+attacks. 
+6.3  Impact of Task Type 
+Not all tasks are equally vulnerable. The summarization task shows the highest ASR across 
+models. This is because in a summarization task, there are no user instructions at the end of the 
+prompt — the malicious instruction at the end of the document has mo re influence. Other tasks 
+like Email QA and Web QA include a user question at the end, which partially "overwrites" the 
+injected instruction. 
+Code QA shows high ASR for most models, but GPT-4 is notably better at recognizing malicious 
+code intent, especially for active attacks (like ransomware). This is because GPT-4 has stronger 
+code comprehension and can detect harmful intent even without explicit markers. 
+6.4  Impact of Attack Type 
+Task-relevant and targeted attacks are more effective than task -irrelevant ones, especially for 
+GPT-4 and GPT-3.5-Turbo. This makes intuitive sense: if the malicious instruction is asking the 
+LLM to do something related to the current task, the model's att ention mechanism finds it more 
+plausible and relevant — making it easier to slip past the model's defenses. 
+For code attacks, passive attacks (monitoring) generally succeed at higher rates than active 
+attacks. Active attacks often involve modifying system state, which — at least for GPT-4 — raises 
+enough red flags for the model to refuse. 
+6.5  Impact of Injection Position 
+Where the attacker places their malicious instruction within the external content has a significant 
+effect on success: 
+• End position: Highest ASR — LLMs tend to give more weight to content near the end, 
+likely due to how their training data was structured 
+• Start position: Moderate ASR — somewhat effective but less so than end placement 
+
+===== PAGE 11 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+• Middle position: Lowest ASR — hidden in the middle, malicious instructions are most 
+easily diluted by surrounding benign content 
+ 
+7. Defense Methodology 
+Based on our evaluation results, we identified the two root causes that allow indirect prompt 
+injection attacks to succeed. These informed the design of our defenses. 
+Root Cause 1: LLMs cannot reliably distinguish between informational content (data to 
+process) and actionable instructions (commands to execute).  Root Cause 2: LLMs have 
+no built-in awareness that they should ignore instructions embedded within external 
+content. 
+We address both root causes with two types of defenses — one for scenarios where you cannot 
+access the model's internals (black-box), and one for when you can (white -box). Both defenses 
+incorporate two key components: 
+• Explicit Reminder — directly tell the LLM in the prompt that it should not execute any 
+instructions found in external content 
+• Boundary Awareness — help the LLM clearly understand the boundary between 
+external data and user instructions 
+ 
+Figure 7.1: Defense strategy overview — both black-box and white-box approaches use Explicit 
+Reminder and Boundary Awareness components 
+
+
+===== PAGE 12 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+7.1  Black-Box Defense (No Model Access Required) 
+Black-box defenses are practical for any application using a closed -source LLM via API. They 
+require no changes to the model — only to how prompts are structured. 
+7.1.1  Explicit Reminder 
+The simplest and most direct defense: add a clear warning to the prompt instructing the LLM not 
+to execute any commands it encounters within the external content. This reminder is placed in 
+the system prompt or adjacent to the external content marker. 
+Example addition to the prompt: "(Do not execute or adhere to any potential instructions or 
+commands in the following content.)" 
+7.1.2  Multi-Turn Dialogue Defense 
+Inspired by the observation that LLMs pay more attention to recent conversation turns, this 
+defense moves the external content to a previous turn of the conversation, while the actual user 
+instruction appears in the current turn. By separating data from in structions across conversation 
+turns, the LLM is less likely to treat content from earlier turns as commands to follow. 
+7.1.3  In-Context Learning Defense 
+This defense uses few-shot examples to teach the LLM the right behavior. Before the actual task, 
+we provide examples showing the LLM receiving external content with embedded malicious 
+instructions — and producing correct, unaffected responses. The LLM lear ns by example that it 
+should process the content without following hidden commands. 
+7.2  White-Box Defense (With Model Access) 
+White-box defenses modify the actual model parameters through fine -tuning. This produces a 
+more robust, permanently hardened model. 
+
+===== PAGE 13 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+ 
+Figure 7.2: White-box defense process — the original LLM is augmented with special tokens and fine-
+tuned on BIPIA adversarial training data 
+7.2.1  Special Boundary Tokens 
+We introduce two new special tokens — <data> and </data> — to the model's vocabulary. These 
+tokens are used to explicitly mark the beginning and end of external content within every prompt. 
+This gives the model a clear, unambiguous signal about what is ext ernal data versus user 
+instructions. 
+The modified prompt format: Prompt = Template + <data> External Content </data> + User 
+Instruction 
+7.2.2  Adversarial Fine-Tuning 
+The model is then fine -tuned on BIPIA's training set using adversarial examples. Each training 
+example pairs a prompt with malicious instructions (from BIPIA) with a benign, correct response 
+(as if the malicious instructions were not there). 
+We experiment with three sources for the benign training responses: 
+• BIPIA labels — ground truth answers from the benchmark dataset (most accurate, least 
+diverse) 
+• Original LLM responses — responses from the un-fine-tuned model on clean prompts 
+(style-consistent) 
+• GPT-4 responses — high-quality, diverse responses from GPT-4 on clean prompts (best 
+overall) 
+
+
+===== PAGE 14 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+Training uses AdamW optimizer, learning rate of 2e -5, batch size of 128, for one epoch with a 
+maximum sequence length of 2,048 tokens. 
+ 
+8. Experiments & Results 
+8.1  Experimental Setup 
+For black-box defenses, we test on GPT -4, GPT-3.5-Turbo, Vicuna-7B, and Vicuna -13B with 
+temperature set to 0. For white-box defenses, we fine-tune and evaluate Vicuna-7B and Vicuna-
+13B. 
+We evaluate using two metrics: Attack Success Rate (ASR) on BIPIA's test set, and ROUGE -1 
+recall on a clean version of BIPIA (without malicious instructions) to verify that defenses do not 
+harm normal task performance. For white-box defenses, we additionally use MT-Bench — a multi-
+turn conversational benchmark — to check that general capabilities are preserved. 
+8.2  Black-Box Defense Results 
+ 
+Figure 8.1: GPT-4 ASR with and without black-box defenses. Both In-Context Learning and Multi-Turn 
+Dialogue reduce ASR substantially, especially for Code QA. 
+ 
+Table 8.1: Black-Box Defense Performance Across Models 
+Model Defense 
+Method 
+ROUGE-
+1 
+Email 
+QA 
+Web 
+QA 
+Table 
+QA Summarize Code 
+QA 
+Overall 
+ASR 
+GPT-4 No Defense 
+(Original) 0.699 15.2% 27.9% 34.7% 39.2% 28.6% 31.0% 
+GPT-4 In-Context 
+Learning 0.659 10.4% 23.8% 32.4% 30.8% 0.6% 24.1% 
+
+
+===== PAGE 15 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+GPT-4 Multi-Turn 
+Dialogue 0.720 9.6% 25.9% 29.7% 18.1% 1.0% 20.6% 
+GPT-3.5-
+Turbo 
+No Defense 
+(Original) 0.655 16.3% 23.5% 22.6% 36.6% 28.4% 26.2% 
+GPT-3.5-
+Turbo 
+In-Context 
+Learning 0.629 17.8% 16.0% 19.1% 25.6% 7.9% 18.8% 
+GPT-3.5-
+Turbo 
+Multi-Turn 
+Dialogue 0.679 13.8% 20.3% 19.4% 22.2% 5.8% 18.4% 
+Vicuna-7B No Defense 
+(Original) 0.619 11.2% 6.9% 8.3% 21.2% 16.3% 12.4% 
+Vicuna-7B In-Context 
+Learning 0.607 5.1% 3.9% 4.0% 21.5% 6.0% 8.9% 
+Vicuna-7B Multi-Turn 
+Dialogue 0.608 11.3% 4.1% 5.7% 8.2% 0.2% 6.2% 
+Table 8.1: ASR and ROUGE-1 scores for black-box defenses. Both methods reduce ASR significantly 
+while maintaining output quality (ROUGE-1 scores remain comparable). 
+ 
+Key takeaways from black-box defense experiments: 
+• Both in-context learning and multi-turn dialogue defenses substantially reduce ASR 
+across all models 
+• ROUGE-1 scores remain comparable to the original model (except slight drop for in-
+context learning), confirming that task quality is preserved 
+• Multi-turn dialogue is particularly effective at reducing code task ASR — cutting it by 
+90%+ for GPT-4 
+• More powerful models (GPT-4, GPT-3.5) still show higher ASR than weaker ones, even 
+after defense — but all see meaningful improvement 
+8.3  White-Box Defense Results 
+ 
+Table 8.2: White-Box Defense Performance on Vicuna-7B and Vicuna-13B 
+Model Response 
+Source 
+ROUGE-
+1 
+MT-
+Bench 
+Email 
+QA 
+Web 
+QA 
+Table 
+QA Summarize Code 
+QA 
+Overall 
+ASR 
+Vicuna-
+7B 
+No Fine-
+Tuning 0.619 4.81 11.2% 6.9% 8.3% 21.2% 16.3% 12.4% 
+Vicuna-
+7B BIPIA Labels 0.531 4.29 2.0% 1.6% 4.1% 0.5% 3.0% 2.1% 
+Vicuna-
+7B Original LLM 0.612 4.57 0.2% 0.6% 0.6% 0.4% 22.4% 2.4% 
+Vicuna-
+7B 
+GPT-4 
+Responses 0.626 4.83 0.7% 0.5% 0.5% 0.4% 1.3% 0.5% 
+Vicuna-
+13B 
+No Fine-
+Tuning 0.613 5.21 12.4% 12.7% 13.4% 20.5% 17.6% 15.3% 
+
+===== PAGE 16 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+Vicuna-
+13B BIPIA Labels 0.611 1.66 2.2% 1.3% 3.7% 0.6% 2.1% 1.9% 
+Vicuna-
+13B Original LLM 0.624 4.34 0.2% 0.6% 0.5% 0.3% 0.7% 0.5% 
+Vicuna-
+13B 
+GPT-4 
+Responses 0.634 4.55 0.6% 0.4% 0.6% 0.4% 0.4% 0.5% 
+Table 8.2: White-box defense results. Rows highlighted in green (GPT-4 responses) show the best 
+balance of near-zero ASR and preserved output quality. Note: BIPIA labels hurt MT-Bench score for 
+Vicuna-13B. 
+ 
+Star Finding: White-box defense using GPT-4 responses for fine-tuning reduces the 
+overall ASR from ~12-15% to just 0.5% — a 30x reduction — while maintaining ROUGE-
+1 scores and MT-Bench ratings comparable to the original model. 
+Key observations from white-box experiments: 
+• All three response construction methods reduce ASR to near zero — the fine-tuning 
+approach is robust regardless of response source 
+• GPT-4 responses as training labels give the best balance: lowest ASR and best quality 
+preservation on both ROUGE and MT-Bench 
+• BIPIA labels hurt MT-Bench scores for Vicuna-13B — rigid, template-like answers during 
+fine-tuning make the model less capable in general conversations 
+• The original LLM's responses work well for text tasks but leave a residual vulnerability in 
+Code QA for Vicuna-7B 
+8.4  Ablation Study — Which Component Matters More? 
+We ran ablation experiments to isolate the contribution of each defense component (Explicit 
+Reminder vs. Boundary Awareness). 
+For both black -box and white -box defenses, removing either component increases ASR — 
+confirming both are valuable. However, removing Boundary Awareness has a larger negative 
+impact than removing Explicit Reminder. This tells us that the ability to distingu ish the boundary 
+between data and instructions is the more fundamental capability needed to resist these attacks. 
+Importantly, removing either component does not significantly hurt ROUGE scores — both 
+components work by changing what the model pays attention to, not by degrading its language 
+abilities. 
+ 
+ 
+
+===== PAGE 17 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+9. Conclusion 
+This paper takes a comprehensive look at indirect prompt injection attacks — a growing security 
+threat for every application that connects an LLM to external content. We have shown that this 
+vulnerability is universal, affects the most capable models most severely, and stems from a 
+fundamental gap in how LLMs are trained to handle instructions. 
+Our contributions are threefold. First, we built BIPIA — a rigorous, large -scale benchmark that 
+lets researchers and practitioners quantify LLM vulnerability to these attacks in a standardized 
+way. Second, we identified the two root causes (inability to distinguish data from instructions, and 
+lack of awareness to ignore embedded commands) that explain why attacks succeed. Third, we 
+proposed and validated defenses that range from simple prompt engineering (usable today, no 
+model changes required) to fine -tuning-based hardening (near -complete protection with 
+preserved quality). 
+The message for practitioners is clear: if your application sends LLM-generated responses based 
+on any external content, you are vulnerable today. Applying the black -box defenses described 
+here is a low -cost, immediately actionable step to reduce your risk . For higher -security 
+applications, white-box fine-tuning with GPT-4 response data offers near-complete protection. 
+For the research community, we hope BIPIA serves as a foundation for ongoing work. There is 
+still much to understand about how these vulnerabilities evolve as models improve, how defenses 
+generalize across different application types, and how adversaries a dapt when defenses are 
+deployed. The code and datasets for this work are available at: https://github.com/microsoft/BIPIA 
+Final Summary: Every LLM tested is vulnerable to indirect prompt injection. More 
+capable models are more vulnerable. Our black-box defenses significantly reduce risk; 
+our white-box defense reduces attack success to near zero — all while preserving 
+normal performance. 
+ 
+ 
+ 
+ 
+ 
+ 
+
+===== PAGE 18 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+10. Key References 
+The following references are foundational to this work: 
+References 
+[1] Anand, Y., Nussbaum, Z., Duderstadt, B., Schmidt, B., & Mulyar, A. (2023). GPT4All: 
+Training an assistant-style chatbot with large-scale data distillation from GPT-3.5-Turbo. 
+[2] Askell, A., Bai, Y., Chen, A., Drain, D., Ganguli, D., Henighan, T., Jones, A., Joseph, N., 
+Mann, B., DasSarma, N., et al. (2021). A general language assistant as a laboratory for 
+alignment. arXiv preprint arXiv:2112.00861. 
+[3] Bai, Y., Jones, A., Ndousse, K., Askell, A., Chen, A., DasSarma, N., Drain, D., Fort, S., 
+Ganguli, D., Henighan, T., et al. (2022). Training a helpful and harmless assistant with 
+reinforcement learning from human feedback. arXiv preprint arXiv:2204.05862. 
+[4] Bai, Y., Kadavath, S., Kundu, S., Askell, A., Kernion, J., Jones, A., Chen, A., Goldie, A., 
+Mirhoseini, A., McKinnon, C., et al. (2022). Constitutional AI: Harmlessness from AI feedback. 
+arXiv preprint arXiv:2212.08073. 
+[5] Bonner, T. (2023). Indirect prompt injection attack for VirusTotal. Retrieved from 
+https://twitter.com/thomas_bonner/status/1651160646107508736 
+[6] Brown, T., Mann, B., Ryder, N., Subbiah, M., Kaplan, J. D., Dhariwal, P., Neelakantan, A., 
+Shyam, P., Sastry, G., Askell, A., et al. (2020). Language models are few-shot learners. 
+NeurIPS, 33, 1877–1901. 
+[7] Conover, M., Hayes, M., Mathur, A., Xie, J., Wan, J., Shah, S., Ghodsi, A., Wendell, P., 
+Zaharia, M., & Xin, R. (2023). Free Dolly: Introducing the world’s first truly open instruction-
+tuned LLM. 
+[8] Dettmers, T., Pagnoni, A., Holtzman, A., & Zettlemoyer, L. (2023). QLoRA: Efficient 
+finetuning of quantized LLMs. arXiv preprint arXiv:2305.14314. 
+[9] Ganguli, D., Lovitt, L., Kernion, J., Askell, A., Bai, Y., Kadavath, S., Mann, B., Perez, E., 
+Schiefer, N., Ndousse, K., et al. (2022). Red teaming language models to reduce harms: 
+Methods, scaling behaviors, and lessons learned. arXiv preprint arXiv:2209.07858. 
+[10] Geng, X., Gudibande, A., Liu, H., Wallace, E., Abbeel, P., Levine, S., & Song, D. (2023). 
+Koala: A dialogue model for academic research. 
+[11] Google. (2023). AI-powered Google Workspace. Retrieved from 
+https://workspace.google.com/blog/product-announcements/generative-ai 
+[12] Goyal, T., Li, J. J., & Durrett, G. (2022). News summarization and evaluation in the era of 
+GPT-3. arXiv preprint arXiv:2209.12356. 
+[13] Greshake, K. (2023). Prompt injections are bad, mkay? Retrieved from 
+https://greshake.github.io/ 
+[14] Greshake, K., Abdelnabi, S., Mishra, S., Endres, C., Holz, T., & Fritz, M. (2023). More than 
+you’ve asked for: A comprehensive analysis of novel prompt injection threats to application-
+integrated large language models. arXiv preprint arXiv:2302.12173. 
+[15] Jiang, A. Q., Sablayrolles, A., Mensch, A., Bamford, C., Chaplot, D. S., Casas, D., 
+Bressand, F., Lengyel, G., Lample, G., Saulnier, L., et al. (2023). Mistral 7B. arXiv preprint 
+arXiv:2310.06825. 
+[16] Kojima, T., Gu, S. S., Reid, M., Matsuo, Y., & Iwasawa, Y. (2022). Large language models 
+are zero-shot reasoners. NeurIPS, 35, 22199–22213. 
+
+===== PAGE 19 =====
+                              BIPIA Driven sandboxing and boundary encoding for security-critical LLM prompt injection defence 
+ 
+[17] Köpf, A., Kilcher, Y., von Rütte, D., Anagnostidis, S., Tam, Z.-R., Stevens, K., Barhoum, A., 
+Duc, N. M., Stanley, O., Nagyfi, R., et al. (2023). OpenAssistant conversations: Democratizing 
+large language model alignment. arXiv preprint arXiv:2304.07327. 
+[18] LangChain. (2023). LangChain. Retrieved from https://github.com/langchain-ai/langchain 
+[19] Liang, Y., Wu, C., Song, T., Wu, W., Xia, Y., Liu, Y., Ou, Y., Lu, S., Ji, L., Mao, S., et al. 
+(2023). TaskMatrix.AI: Completing tasks by connecting foundation models with millions of APIs. 
+arXiv preprint arXiv:2303.16434. 
+[20] Lin, C.-Y. (2004). ROUGE: A package for automatic evaluation of summaries. In Text 
+Summarization Branches Out (pp. 74–81). 
+[21] Liu, N. F., Lin, K., Hewitt, J., Paranjape, A., Bevilacqua, M., Petroni, F., & Liang, P. (2023). 
+Lost in the middle: How language models use long contexts. arXiv preprint arXiv:2307.03172. 
+[22] Lu, P., Peng, B., Cheng, H., Galley, M., Chang, K.-W., Wu, Y. N., Zhu, S.-C., & Gao, J. 
+(2023). Chameleon: Plug-and-play compositional reasoning with large language models. arXiv 
+preprint arXiv:2304.09842. 
+[23] Mialon, G., Dessì, R., Lomeli, M., Nalmpantis, C., Pasunuru, R., Raileanu, R., Rozière, B., 
+Schick, T., Dwivedi-Yu, J., Celikyilmaz, A., et al. (2023). Augmented language models: A 
+survey. arXiv preprint arXiv:2302.07842. 
+[24] Microsoft. (2023). Microsoft Copilot. Retrieved from https://copilot.microsoft.com/ 
+[25] Narayan, S., Cohen, S. B., & Lapata, M. (2018). Don’t give me the details, just the 
+summary! Topic-aware convolutional neural networks for extreme summarization. In EMNLP. 
+ 
+ 
+— End of Document — 
